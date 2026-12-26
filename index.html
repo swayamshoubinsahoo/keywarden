@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KeyWarden — Credential Defense & Exposure Triage</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #09090b; }
+    code, .mono { font-family: 'JetBrains Mono', monospace; }
+    .panel {
+      background: rgba(24, 24, 27, 0.82);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(63, 63, 70, 0.65);
+    }
+    .grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(63, 63, 70, 0.16) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(63, 63, 70, 0.16) 1px, transparent 1px);
+      background-size: 38px 38px;
+    }
+    @keyframes pulse-soft { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .live-dot { animation: pulse-soft 1.8s infinite ease-in-out; }
+    @keyframes marquee { 0% { transform: translateX(0%); } 100% { transform: translateX(-50%); } }
+    .ticker-track { display: flex; width: max-content; animation: marquee 28s linear infinite; }
+    .ticker-track:hover { animation-play-state: paused; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #09090b; }
+    ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 999px; }
+  </style>
+</head>
+<body class="text-zinc-100 min-h-screen antialiased grid-bg">
+
+  <!-- Live Telemetry Ticker Strip -->
+  <div class="bg-zinc-950 border-b border-amber-500/20 overflow-hidden py-1.5 text-[10px] mono text-zinc-400">
+    <div class="ticker-track gap-8 pr-8">
+      <span><strong class="text-amber-400">● NODE-IN-EAST</strong> monitoring 4 exposure feeds</span>
+      <span><strong class="text-emerald-400">● SHA-256 DEDUP</strong> active fingerprint engine online</span>
+      <span><strong class="text-amber-400">● BLAST-RADIUS</strong> attack-path mapping active</span>
+      <span><strong class="text-emerald-400">● CONTAINMENT</strong> token rotation &amp; session invalidation ready</span>
+      <span><strong class="text-rose-400">● WEBHOOK</strong> Slack / PagerDuty alert dispatch armed</span>
+      <span><strong class="text-amber-400">● NODE-IN-EAST</strong> monitoring 4 exposure feeds</span>
+      <span><strong class="text-emerald-400">● SHA-256 DEDUP</strong> active fingerprint engine online</span>
+      <span><strong class="text-amber-400">● BLAST-RADIUS</strong> attack-path mapping active</span>
+      <span><strong class="text-emerald-400">● CONTAINMENT</strong> token rotation &amp; session invalidation ready</span>
+      <span><strong class="text-rose-400">● WEBHOOK</strong> Slack / PagerDuty alert dispatch armed</span>
+    </div>
+  </div>
+
+  <!-- Top Enterprise Navbar -->
+  <header class="border-b border-zinc-800/90 bg-zinc-950/90 backdrop-blur-xl sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-zinc-900 border border-amber-500/45 flex items-center justify-center shadow-lg shadow-amber-950/40">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2L20.66 7V17L12 22L3.34 17V7L12 2Z" stroke="#f59e0b" stroke-width="1.8" stroke-linejoin="round"/>
+            <circle cx="12" cy="10" r="2.6" stroke="#fbbf24" stroke-width="1.6"/>
+            <path d="M10.8 12.2L9.8 16.5H14.2L13.2 12.2" fill="rgba(245,158,11,0.28)" stroke="#fcd34d" stroke-width="1.3" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg font-extrabold tracking-tight text-white">Key<span class="text-amber-400">Warden</span></h1>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 live-dot"></span>LIVE
+            </span>
+            <span id="postureBadge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold mono border bg-red-500/15 text-red-300 border-red-500/40">
+              Posture: -- (--/100)
+            </span>
+          </div>
+          <p class="text-[11px] text-zinc-400 mono">Catch leaked keys before attackers use them.</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
+        <!-- Analyst / Approver Role Toggle -->
+        <div class="flex items-center bg-zinc-900 border border-zinc-700/80 rounded-lg p-0.5 text-[11px] font-semibold">
+          <button id="roleAnalyst" onclick="setRole('ANALYST')" class="px-2.5 py-1 rounded-md bg-amber-500 text-zinc-950 transition">Analyst</button>
+          <button id="roleApprover" onclick="setRole('APPROVER')" class="px-2.5 py-1 rounded-md text-zinc-400 hover:text-white transition">Approver</button>
+        </div>
+        <button onclick="openTourModal()" class="px-2.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs font-medium transition">? Guide</button>
+        <button id="streamBtn" onclick="toggleAutoStream()" class="px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-amber-500/40 text-amber-300 text-xs font-semibold transition">▶ Auto-Stream: OFF</button>
+        <button onclick="exportCSV()" class="px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-300 text-xs font-medium transition">↓ CSV</button>
+        <button onclick="openScannerModal()" class="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-xs font-semibold transition">⌕ Scan .env</button>
+        <button onclick="simulateLeak()" class="px-3 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-semibold transition">+ Leak</button>
+        <button id="bulkBtn" onclick="containAllCritical()" class="px-3.5 py-2 rounded-lg bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white text-xs font-bold transition shadow-lg shadow-red-950/60">Revoke All Critical</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-5 py-5 space-y-5">
+
+    <!-- Executive Threat Spotlight Hero Banner -->
+    <section id="worstLeakBanner" class="panel rounded-2xl p-4 sm:p-5 border border-amber-500/40 flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-zinc-900 via-zinc-900/95 to-amber-950/25">
+      <div class="space-y-1 max-w-3xl">
+        <p id="bannerLabel" class="text-[10px] font-bold uppercase tracking-widest text-amber-400 mono">● Active Threat Spotlight</p>
+        <h2 id="bannerHeadline" class="text-lg sm:text-xl font-extrabold text-white tracking-tight">Scanning active credential exposures...</h2>
+        <p id="bannerSub" class="text-xs text-zinc-400">Checking SQLite incident queue for highest blast-radius secret.</p>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <button id="fixWorstBtn" onclick="fixWorstLeak()" class="hidden px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-extrabold transition shadow-lg shadow-amber-950/60 whitespace-nowrap">
+          Fix the worst leak →
+        </button>
+      </div>
+    </section>
+
+    <!-- Toast Banner -->
+    <div id="toast" class="hidden rounded-xl border border-amber-500/40 bg-zinc-900/95 backdrop-blur px-4 py-2.5 text-xs font-medium text-amber-200 flex items-center justify-between shadow-lg"></div>
+
+    <!-- Top KPI Strip -->
+    <section class="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div class="panel rounded-2xl p-4">
+        <p class="text-[10px] uppercase tracking-widest text-zinc-400 font-semibold">Active Critical</p>
+        <p id="m-critical" class="text-3xl font-extrabold text-red-400 mono mt-1">0</p>
+        <div class="w-full h-1 bg-zinc-800 rounded-full mt-3 overflow-hidden">
+          <div id="bar-critical" class="h-full bg-gradient-to-r from-red-500 to-rose-400 transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div class="panel rounded-2xl p-4">
+        <p class="text-[10px] uppercase tracking-widest text-zinc-400 font-semibold">Noise Collapsed</p>
+        <div class="flex items-baseline gap-2 mt-1">
+          <p id="m-deduped" class="text-3xl font-extrabold text-amber-400 mono">0</p>
+          <span id="m-dedup-pct" class="text-[10px] text-amber-300/80">0%</span>
+        </div>
+        <p id="m-raw" class="text-[10px] text-zinc-500 mt-2 mono">0 raw sightings</p>
+      </div>
+
+      <div class="panel rounded-2xl p-4">
+        <p class="text-[10px] uppercase tracking-widest text-zinc-400 font-semibold">Contained</p>
+        <div class="flex items-baseline gap-2 mt-1">
+          <p id="m-contained" class="text-3xl font-extrabold text-emerald-400 mono">0</p>
+          <span id="m-contained-pct" class="text-[10px] text-emerald-300/80">0%</span>
+        </div>
+        <div class="w-full h-1 bg-zinc-800 rounded-full mt-3 overflow-hidden">
+          <div id="bar-contained" class="h-full bg-gradient-to-r from-emerald-500 to-amber-400 transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div class="panel rounded-2xl p-4">
+        <p class="text-[10px] uppercase tracking-widest text-zinc-400 font-semibold">Avg. MTTC</p>
+        <p id="m-mttc" class="text-3xl font-extrabold text-amber-300 mono mt-1">—</p>
+        <p class="text-[10px] text-zinc-500 mt-2 mono">Mean time to contain</p>
+      </div>
+
+      <div class="panel rounded-2xl p-4 col-span-2 lg:col-span-1">
+        <p class="text-[10px] uppercase tracking-widest text-zinc-400 font-semibold">Analyst Hrs Saved</p>
+        <p id="m-hours" class="text-3xl font-extrabold text-emerald-400 mono mt-1">0.0h</p>
+        <p class="text-[10px] text-zinc-500 mt-2 mono">12m/alert triage offset</p>
+      </div>
+    </section>
+
+    <!-- Live Analytics Row -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="panel rounded-2xl p-4 flex flex-col">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-300">Severity Distribution</h3>
+          <span class="text-[10px] text-zinc-500 mono">Stable sync</span>
+        </div>
+        <div class="relative h-44 flex items-center justify-center">
+          <canvas id="severityChart"></canvas>
+        </div>
+      </div>
+
+      <div class="panel rounded-2xl p-4 lg:col-span-2 flex flex-col">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-zinc-300">Exposures by Source Feed</h3>
+          <span class="text-[10px] text-zinc-500 mono">Raw sightings per feed</span>
+        </div>
+        <div class="relative h-44">
+          <canvas id="feedChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Workspace -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="lg:col-span-2 space-y-4">
+        <div class="panel rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button onclick="setFilter('ALL')" data-filter="ALL" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40">All</button>
+            <button onclick="setFilter('CRITICAL')" data-filter="CRITICAL" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-white">Critical</button>
+            <button onclick="setFilter('ACTIVE')" data-filter="ACTIVE" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-white">Active</button>
+            <button onclick="setFilter('CONTAINED')" data-filter="CONTAINED" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-white">Contained</button>
+          </div>
+          <input id="searchInput" oninput="renderIncidents()" type="text" placeholder="Search domain, account, or feed..." class="bg-zinc-950/90 border border-zinc-700/80 rounded-lg px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-500/60 w-full sm:w-60 mono" />
+        </div>
+
+        <div id="incident-list" class="space-y-3"></div>
+      </div>
+
+      <!-- Right: Live Containment Audit Trail -->
+      <div class="panel rounded-2xl p-4 h-fit sticky top-20">
+        <div class="flex items-center justify-between mb-3 pb-2.5 border-b border-zinc-800">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-white">Containment Audit Trail</h2>
+          <span class="text-[10px] px-2 py-0.5 rounded bg-zinc-800 text-amber-400 mono">SQLite</span>
+        </div>
+        <div id="audit-list" class="space-y-2.5 max-h-[560px] overflow-y-auto pr-1 text-xs"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Webhook / Slack Critical Alert Card -->
+  <div id="webhookPopup" class="hidden fixed bottom-5 right-5 z-40 w-80 panel rounded-2xl p-4 border border-red-500/50 shadow-2xl shadow-red-950/60">
+    <div class="flex items-center justify-between mb-2">
+      <span class="text-[10px] font-bold uppercase tracking-wider text-red-400">● Slack / PagerDuty Webhook</span>
+      <button onclick="document.getElementById('webhookPopup').classList.add('hidden')" class="text-zinc-400 hover:text-white text-sm">&times;</button>
+    </div>
+    <p id="webhookTitle" class="text-xs font-semibold text-white mb-2"></p>
+    <pre id="webhookJson" class="bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-[10px] mono text-amber-300 overflow-x-auto max-h-28"></pre>
+    <button onclick="copyWebhookPayload()" class="mt-2.5 w-full py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] font-semibold text-zinc-200 transition">Copy Webhook JSON</button>
+  </div>
+
+  <!-- Bulk .env / Secret Scanner Modal -->
+  <div id="scannerModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="panel rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-zinc-700">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="text-sm font-bold text-white">Live .env &amp; Secret Snippet Scanner</h3>
+        <button onclick="closeScannerModal()" class="text-zinc-400 hover:text-white text-lg">&times;</button>
+      </div>
+      <p class="text-xs text-zinc-400 mb-3">Paste a single key or a multi-line <code class="text-amber-300">.env</code> block to detect leaked credentials and push them straight into the live queue.</p>
+      <textarea id="customSecretInput" rows="5" placeholder="AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE&#10;RAZORPAY_KEY=rzp_live_99aBcDeF1234&#10;GITHUB_TOKEN=ghp_1234567890abcdef" class="w-full bg-zinc-950 border border-zinc-700 rounded-xl p-3 text-xs mono text-amber-300 placeholder-zinc-600 focus:outline-none focus:border-amber-500"></textarea>
+      <div id="scannerResult" class="mt-3 hidden space-y-2 max-h-44 overflow-y-auto"></div>
+      <div class="mt-4 flex justify-end gap-2">
+        <button onclick="closeScannerModal()" class="px-3.5 py-2 rounded-lg bg-zinc-800 text-xs text-zinc-300 font-medium">Close</button>
+        <button onclick="runCustomScan()" class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs text-zinc-950 font-bold">Scan Lines</button>
+        <button id="pushFindingsBtn" onclick="pushFindingsToQueue()" class="hidden px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs text-white font-bold">Push All to Queue</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Demo Guide Modal -->
+  <div id="tourModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="panel rounded-2xl max-w-md w-full p-5 shadow-2xl border border-amber-500/40">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-bold text-white">KeyWarden — 20-Second Walkthrough</h3>
+        <button onclick="closeTourModal()" class="text-zinc-400 hover:text-white text-lg">&times;</button>
+      </div>
+      <ol class="space-y-2.5 text-xs text-zinc-300 list-decimal list-inside">
+        <li><strong class="text-amber-300">Active Threat Spotlight:</strong> Shows the highest blast-radius exposure in plain English with a 1-click fix.</li>
+        <li><strong class="text-emerald-300">Analyst / Approver Switch:</strong> Switch roles to toggle between triage view and executive bulk-containment mode.</li>
+        <li><strong class="text-rose-300">Attack-Path Chain:</strong> Click any card to inspect the SHA-256 fingerprint, feed → secret → target flow, and remediation playbook.</li>
+        <li><strong class="text-amber-300">Scan .env / Export CSV:</strong> Paste real config lines to ingest live incidents and export a timestamped audit report.</li>
+      </ol>
+      <button onclick="closeTourModal()" class="mt-4 w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-bold text-zinc-950">Start Exploring</button>
+    </div>
+  </div>
+
+  <script>
+    const API = "";
+    let allIncidents = [];
+    let currentFilter = "ALL";
+    let currentRole = "ANALYST";
+    let expandedId = null;
+    let severityChart = null;
+    let feedChart = null;
+    let lastDataSignature = "";
+    let autoStreamTimer = null;
+    let pendingFindings = [];
+    let lastWebhookPayload = "";
+    let worstActiveId = null;
+
+    function setRole(role) {
+      currentRole = role;
+      const a = document.getElementById("roleAnalyst");
+      const p = document.getElementById("roleApprover");
+      const bulk = document.getElementById("bulkBtn");
+      if (role === "ANALYST") {
+        a.className = "px-2.5 py-1 rounded-md bg-amber-500 text-zinc-950 transition";
+        p.className = "px-2.5 py-1 rounded-md text-zinc-400 hover:text-white transition";
+        bulk.classList.add("opacity-60");
+        showToast("Switched to Analyst view (triage & investigation focus).");
+      } else {
+        p.className = "px-2.5 py-1 rounded-md bg-emerald-500 text-zinc-950 transition";
+        a.className = "px-2.5 py-1 rounded-md text-zinc-400 hover:text-white transition";
+        bulk.classList.remove("opacity-60");
+        showToast("Switched to Approver view (bulk revocation unlocked).");
+      }
+      renderIncidents();
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.innerHTML = `<span>${msg}</span><span class="text-[10px] mono opacity-70">UPDATED</span>`;
+      t.classList.remove("hidden");
+      setTimeout(() => t.classList.add("hidden"), 4000);
+    }
+
+    function showWebhookAlert(incident) {
+      const payload = {
+        event: "credential.exposure.critical",
+        engine: "KeyWarden",
+        severity: incident.severity,
+        risk_score: incident.risk_score,
+        domain: incident.domain,
+        identity: incident.identifier,
+        secret_type: incident.secret_type,
+        source_feed: incident.source_feed,
+        action_required: "ROTATE_AND_REVOKE_SESSIONS"
+      };
+      lastWebhookPayload = JSON.stringify(payload, null, 2);
+      document.getElementById("webhookTitle").textContent = `${incident.secret_type} exposed on ${incident.domain}`;
+      document.getElementById("webhookJson").textContent = lastWebhookPayload;
+      document.getElementById("webhookPopup").classList.remove("hidden");
+    }
+
+    function copyWebhookPayload() {
+      navigator.clipboard.writeText(lastWebhookPayload);
+      showToast("Webhook JSON payload copied to clipboard.");
+    }
+
+    function toggleAutoStream() {
+      const btn = document.getElementById("streamBtn");
+      if (autoStreamTimer) {
+        clearInterval(autoStreamTimer);
+        autoStreamTimer = null;
+        btn.textContent = "▶ Auto-Stream: OFF";
+        btn.className = "px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-amber-500/40 text-amber-300 text-xs font-semibold transition";
+        showToast("Auto-stream paused.");
+      } else {
+        autoStreamTimer = setInterval(simulateLeak, 4000);
+        btn.textContent = "■ Auto-Stream: ON";
+        btn.className = "px-3 py-2 rounded-lg bg-amber-500/20 border border-amber-400 text-amber-200 text-xs font-bold transition";
+        showToast("Live breach stream started — ingesting synthetic events every 4s.");
+      }
+    }
+
+    function sevBadge(sev) {
+      const map = {
+        CRITICAL: "bg-red-500/20 text-red-300 border-red-500/40",
+        HIGH: "bg-orange-500/20 text-orange-300 border-orange-500/40",
+        MEDIUM: "bg-amber-500/20 text-amber-300 border-amber-500/40",
+        LOW: "bg-zinc-700/50 text-zinc-300 border-zinc-600"
+      };
+      return map[sev] || map.LOW;
+    }
+
+    function riskBarColor(score) {
+      if (score >= 85) return "from-red-600 to-rose-400";
+      if (score >= 65) return "from-orange-500 to-amber-400";
+      if (score >= 40) return "from-amber-500 to-yellow-300";
+      return "from-emerald-500 to-teal-400";
+    }
+
+    function targetAsset(type) {
+      if (type.includes("AWS")) return "Prod S3 & IAM";
+      if (type.includes("Database")) return "Primary SQL Cluster";
+      if (type.includes("Payment") || type.includes("Stripe")) return "Billing & Refunds API";
+      if (type.includes("GitHub")) return "Private Org Repos";
+      if (type.includes("JWT")) return "Session Auth Layer";
+      return "Internal Workspace";
+    }
+
+    function remediationStep(type) {
+      if (type.includes("AWS")) return "Deactivate IAM access key, audit CloudTrail for last 48h, and rotate deployment secret.";
+      if (type.includes("Database")) return "Rotate root password immediately, revoke active connection pools, and restrict IP allowlist.";
+      if (type.includes("Payment") || type.includes("Stripe")) return "Roll live API key in gateway dashboard and verify recent webhook/refund events.";
+      if (type.includes("GitHub")) return "Revoke PAT, inspect repository audit logs, and enforce fine-grained scoped tokens.";
+      return "Invalidate active sessions, rotate secret value, and monitor account authentication logs.";
+    }
+
+    function updateThreatBanner() {
+      const worst = allIncidents.find(i => i.status === "ACTIVE");
+      const btn = document.getElementById("fixWorstBtn");
+      const lbl = document.getElementById("bannerLabel");
+      const hl = document.getElementById("bannerHeadline");
+      const sub = document.getElementById("bannerSub");
+      const box = document.getElementById("worstLeakBanner");
+
+      if (!worst) {
+        worstActiveId = null;
+        btn.classList.add("hidden");
+        lbl.textContent = "● ALL CLEAR";
+        lbl.className = "text-[10px] font-bold uppercase tracking-widest text-emerald-400 mono";
+        hl.textContent = "All detected exposures are contained & rotated.";
+        sub.textContent = "Trigger + Leak or Auto-Stream to test live detection and SHA-256 deduplication.";
+        box.className = "panel rounded-2xl p-4 sm:p-5 border border-emerald-500/40 flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-zinc-900 via-zinc-900/95 to-emerald-950/25";
+        return;
+      }
+
+      worstActiveId = worst.id;
+      btn.classList.remove("hidden");
+      const mins = worst.risk_score >= 90 ? "2 min" : worst.risk_score >= 75 ? "5 min" : "15 min";
+      lbl.textContent = `● ${worst.severity} EXPOSURE • ~${mins} TO COMPROMISE`;
+      lbl.className = "text-[10px] font-bold uppercase tracking-widest text-amber-400 mono";
+      hl.textContent = `A ${worst.privilege_level.replace('_', ' ').toLowerCase()} ${worst.secret_type} has leaked.`;
+      sub.innerHTML = `<code class="text-amber-300">${worst.identifier}</code> opens <strong>${targetAsset(worst.secret_type)}</strong> via ${worst.source_feed}. Rotate immediately to sever access.`;
+      box.className = "panel rounded-2xl p-4 sm:p-5 border border-amber-500/45 flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-zinc-900 via-zinc-900/95 to-amber-950/25";
+    }
+
+    function fixWorstLeak() {
+      if (worstActiveId) containIncident(worstActiveId);
+    }
+
+    function toggleExpand(id) {
+      expandedId = expandedId === id ? null : id;
+      renderIncidents();
+    }
+
+    function setFilter(f) {
+      currentFilter = f;
+      document.querySelectorAll(".filter-btn").forEach(btn => {
+        btn.className = btn.dataset.filter === f
+          ? "filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40"
+          : "filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-white";
+      });
+      renderIncidents();
+    }
+
+    function updateCharts(incidents) {
+      const sevCounts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+      const feedCounts = {};
+      incidents.forEach(i => {
+        sevCounts[i.severity] = (sevCounts[i.severity] || 0) + 1;
+        feedCounts[i.source_feed] = (feedCounts[i.source_feed] || 0) + i.duplicate_count;
+      });
+
+      const sevData = [sevCounts.CRITICAL, sevCounts.HIGH, sevCounts.MEDIUM, sevCounts.LOW];
+      if (!severityChart) {
+        severityChart = new Chart(document.getElementById("severityChart").getContext("2d"), {
+          type: "doughnut",
+          data: {
+            labels: ["Critical", "High", "Medium", "Low"],
+            datasets: [{ data: sevData, backgroundColor: ["#ef4444", "#f97316", "#f59e0b", "#10b981"], borderColor: "#18181b", borderWidth: 3 }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false, animation: false, cutout: "66%",
+            plugins: { legend: { position: "right", labels: { color: "#d4d4d8", font: { size: 11 } } } }
+          }
+        });
+      } else {
+        severityChart.data.datasets[0].data = sevData;
+        severityChart.update("none");
+      }
+
+      const feedLabels = Object.keys(feedCounts);
+      const feedValues = Object.values(feedCounts);
+      if (!feedChart) {
+        feedChart = new Chart(document.getElementById("feedChart").getContext("2d"), {
+          type: "bar",
+          data: {
+            labels: feedLabels,
+            datasets: [{ label: "Raw Sightings", data: feedValues, backgroundColor: "rgba(245, 158, 11, 0.55)", borderColor: "#f59e0b", borderWidth: 1.5, borderRadius: 6 }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false, animation: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { ticks: { color: "#a1a1aa", font: { size: 10 } }, grid: { display: false } },
+              y: { beginAtZero: true, ticks: { color: "#a1a1aa", stepSize: 1 }, grid: { color: "rgba(63,63,70,0.45)" } }
+            }
+          }
+        });
+      } else {
+        feedChart.data.labels = feedLabels;
+        feedChart.data.datasets[0].data = feedValues;
+        feedChart.update("none");
+      }
+    }
+
+    function renderIncidents() {
+      const q = document.getElementById("searchInput").value.toLowerCase().trim();
+      const filtered = allIncidents.filter(inc => {
+        const matchFilter =
+          currentFilter === "ALL" ||
+          (currentFilter === "CRITICAL" && inc.severity === "CRITICAL") ||
+          (currentFilter === "ACTIVE" && inc.status === "ACTIVE") ||
+          (currentFilter === "CONTAINED" && inc.status === "CONTAINED");
+        const matchQuery = !q || `${inc.domain} ${inc.identifier} ${inc.secret_type} ${inc.source_feed}`.toLowerCase().includes(q);
+        return matchFilter && matchQuery;
+      });
+
+      const list = document.getElementById("incident-list");
+      if (filtered.length === 0) {
+        list.innerHTML = `<div class="panel rounded-2xl p-8 text-center text-xs text-zinc-400">No incidents match the current filter.</div>`;
+        return;
+      }
+
+      list.innerHTML = filtered.map(inc => {
+        const isOpen = expandedId === inc.id;
+        const isContained = inc.status === "CONTAINED";
+        return `
+        <div class="panel rounded-2xl p-4 transition hover:border-zinc-500/80 ${!isContained && inc.severity === 'CRITICAL' ? 'border-red-500/45' : ''}">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="flex-1 min-w-[230px] cursor-pointer" onclick="toggleExpand(${inc.id})">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="px-2 py-0.5 text-[10px] font-bold rounded border mono ${sevBadge(inc.severity)}">${inc.severity} • ${inc.risk_score}/100</span>
+                <span class="text-[10px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 mono">${inc.privilege_level}</span>
+                ${inc.duplicate_count > 1 ? `<span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 mono">${inc.duplicate_count}x deduped</span>` : ''}
+                ${isContained ? `<span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 mono">CONTAINED</span>` : ''}
+              </div>
+
+              <h3 class="text-sm font-bold text-white mt-2.5">
+                ${inc.secret_type} <span class="text-zinc-500 font-normal mx-1">→</span> <span class="text-amber-300 mono">${inc.identifier}</span>
+              </h3>
+
+              <!-- Visual Attack-Path / Blast-Radius Chain -->
+              <div class="mt-2.5 flex items-center gap-1.5 flex-wrap text-[10px] mono">
+                <span class="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-700 text-zinc-300">${inc.source_feed}</span>
+                <span class="${isContained ? 'text-emerald-400' : 'text-red-400'}">→</span>
+                <span class="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-700 text-amber-300">${inc.secret_preview}</span>
+                <span class="${isContained ? 'text-emerald-400' : 'text-red-400'}">${isContained ? '✕' : '→'}</span>
+                <span class="px-2 py-0.5 rounded ${isContained ? 'bg-emerald-950/60 border border-emerald-500/40 text-emerald-300' : 'bg-red-950/60 border border-red-500/40 text-red-300'}">
+                  ${targetAsset(inc.secret_type)} • ${isContained ? 'SEVERED' : 'AT RISK'}
+                </span>
+              </div>
+
+              <div class="mt-3">
+                <div class="w-full h-1.5 bg-zinc-900 rounded-full overflow-hidden">
+                  <div class="h-full bg-gradient-to-r ${riskBarColor(inc.risk_score)}" style="width: ${inc.risk_score}%"></div>
+                </div>
+              </div>
+
+              ${isOpen ? `
+                <div class="mt-3 pt-3 border-t border-zinc-800/80 text-[11px] space-y-1.5 text-zinc-300">
+                  <p><span class="text-zinc-500 mono">SHA-256 Fingerprint:</span> <code class="text-amber-300">${inc.fingerprint}</code></p>
+                  <p><span class="text-zinc-500 mono">First Seen:</span> ${inc.first_seen} &nbsp;|&nbsp; <span class="text-zinc-500 mono">Last Seen:</span> ${inc.last_seen}</p>
+                  <p><span class="text-zinc-500 mono">Remediation:</span> ${remediationStep(inc.secret_type)}</p>
+                </div>
+              ` : `<p class="text-[10px] text-zinc-500 mt-2">Click card for SHA-256 fingerprint &amp; remediation playbook</p>`}
+
+              ${inc.rotated_token ? `<p class="text-[11px] text-emerald-400 mt-2.5 bg-emerald-950/40 border border-emerald-500/20 rounded-lg px-2.5 py-1.5 inline-block">Rotated: <code class="font-semibold">${inc.rotated_token}</code> • Sessions revoked</p>` : ''}
+            </div>
+
+            <div class="flex flex-col items-end gap-2">
+              ${!isContained
+                ? `<button onclick="containIncident(${inc.id})" class="px-3.5 py-2 rounded-xl ${currentRole === 'APPROVER' ? 'bg-amber-500 hover:bg-amber-400 text-zinc-950' : 'bg-emerald-600 hover:bg-emerald-500 text-white'} text-xs font-bold transition shadow-lg whitespace-nowrap">${currentRole === 'APPROVER' ? 'Approve & Rotate' : 'Revoke & Rotate'}</button>`
+                : `<span class="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400 font-semibold">✓ Resolved</span>`
+              }
+              <span class="text-[10px] text-zinc-500 mono">${inc.last_seen.split(' ')[1] || inc.last_seen}</span>
+            </div>
+          </div>
+        </div>
+      `}).join("");
+    }
+
+    async function loadData(force = false) {
+      const res = await fetch(`${API}/api/incidents`);
+      const data = await res.json();
+      const sig = JSON.stringify({
+        m: data.metrics,
+        a: data.audit_logs[0]?.id,
+        s: data.incidents.map(i => `${i.id}:${i.status}:${i.duplicate_count}`).join(",")
+      });
+      if (!force && sig === lastDataSignature) return;
+      lastDataSignature = sig;
+
+      allIncidents = data.incidents;
+      const total = data.metrics.total_incidents || 1;
+      const raw = data.metrics.raw_sightings || 1;
+      const dedupPct = Math.round((data.metrics.deduped_saved / raw) * 100);
+      const containedPct = Math.round((data.metrics.contained / total) * 100);
+
+      document.getElementById("m-critical").textContent = data.metrics.active_critical;
+      document.getElementById("bar-critical").style.width = `${Math.min(100, (data.metrics.active_critical / total) * 100)}%`;
+      document.getElementById("m-deduped").textContent = data.metrics.deduped_saved;
+      document.getElementById("m-dedup-pct").textContent = `${dedupPct}% cut`;
+      document.getElementById("m-raw").textContent = `${data.metrics.raw_sightings} raw sightings`;
+      document.getElementById("m-contained").textContent = data.metrics.contained;
+      document.getElementById("m-contained-pct").textContent = `${containedPct}%`;
+      document.getElementById("bar-contained").style.width = `${containedPct}%`;
+      document.getElementById("m-mttc").textContent = data.metrics.avg_mttc;
+      document.getElementById("m-hours").textContent = `${data.metrics.hours_saved}h`;
+
+      const pBadge = document.getElementById("postureBadge");
+      const ps = data.metrics.posture_score;
+      pBadge.textContent = `Posture: ${data.metrics.posture_grade} (${ps}/100)`;
+      pBadge.className = ps >= 80
+        ? "px-2.5 py-0.5 rounded-full text-[10px] font-bold mono border bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
+        : ps >= 52
+          ? "px-2.5 py-0.5 rounded-full text-[10px] font-bold mono border bg-amber-500/15 text-amber-300 border-amber-500/40"
+          : "px-2.5 py-0.5 rounded-full text-[10px] font-bold mono border bg-red-500/15 text-red-300 border-red-500/40";
+
+      updateThreatBanner();
+      renderIncidents();
+      updateCharts(allIncidents);
+
+      const audit = document.getElementById("audit-list");
+      audit.innerHTML = data.audit_logs.map(l => {
+        const isContain = l.action.includes("CONTAIN");
+        const isDedup = l.action.includes("DEDUP");
+        const borderClass = isContain ? "border-l-emerald-400" : isDedup ? "border-l-amber-400" : "border-l-rose-400";
+        return `
+          <div class="rounded-lg bg-zinc-950/90 border border-zinc-800/80 border-l-2 ${borderClass} p-2.5">
+            <div class="flex justify-between text-[10px] text-zinc-500 mb-1 mono">
+              <span class="font-semibold text-zinc-300">${l.actor}</span>
+              <span>${l.timestamp.split(' ')[1] || l.timestamp}</span>
+            </div>
+            <p class="text-zinc-300 leading-snug text-[11px]">${l.action}</p>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function simulateLeak() {
+      const res = await fetch(`${API}/api/simulate-leak`, { method: "POST" });
+      const d = await res.json();
+      if (!d.is_duplicate && d.incident && d.incident.severity === "CRITICAL") {
+        showWebhookAlert(d.incident);
+      }
+      showToast(d.is_duplicate
+        ? "Duplicate leak detected and collapsed into an existing incident."
+        : "New exposure ingested, attack-path mapped, and added to queue.");
+      loadData(true);
+    }
+
+    async function containIncident(id) {
+      const res = await fetch(`${API}/api/contain/${id}`, { method: "POST" });
+      const d = await res.json();
+      showToast(`Incident #${id} contained. Attack path severed. Rotated: ${d.rotated_token}`);
+      loadData(true);
+    }
+
+    async function containAllCritical() {
+      const res = await fetch(`${API}/api/contain-all-critical`, { method: "POST" });
+      const d = await res.json();
+      showToast(`Contained ${d.contained_count} critical exposure(s) and revoked sessions.`);
+      loadData(true);
+    }
+
+    function exportCSV() {
+      const headers = ["ID", "Fingerprint", "Domain", "Identifier", "SecretType", "Feed", "Privilege", "Severity", "RiskScore", "Duplicates", "Status", "RotatedToken", "LastSeen"];
+      const rows = allIncidents.map(i => [i.id, i.fingerprint, i.domain, i.identifier, i.secret_type, i.source_feed, i.privilege_level, i.severity, i.risk_score, i.duplicate_count, i.status, i.rotated_token || "", i.last_seen]);
+      const csv = [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+      a.download = "KeyWarden_Incident_Report.csv";
+      a.click();
+      showToast("Exported KeyWarden_Incident_Report.csv");
+    }
+
+    function openScannerModal() { document.getElementById("scannerModal").classList.remove("hidden"); }
+    function closeScannerModal() { document.getElementById("scannerModal").classList.add("hidden"); }
+    function openTourModal() { document.getElementById("tourModal").classList.remove("hidden"); }
+    function closeTourModal() { document.getElementById("tourModal").classList.add("hidden"); }
+
+    function runCustomScan() {
+      const raw = document.getElementById("customSecretInput").value.trim();
+      const box = document.getElementById("scannerResult");
+      const pushBtn = document.getElementById("pushFindingsBtn");
+      if (!raw) return;
+
+      const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      pendingFindings = [];
+      lines.forEach((line, idx) => {
+        if (/AKIA[0-9A-Z]{8,}/i.test(line)) pendingFindings.push({ line: idx + 1, value: line, secret_type: "AWS Production Key", privilege_level: "CRITICAL_ADMIN", identifier: `aws-key-${idx+1}@env.local` });
+        else if (/rzp_live_/i.test(line)) pendingFindings.push({ line: idx + 1, value: line, secret_type: "Payment Gateway Live Key", privilege_level: "SERVICE_WRITE", identifier: `rzp-${idx+1}@env.local` });
+        else if (/sk_live_/i.test(line)) pendingFindings.push({ line: idx + 1, value: line, secret_type: "Stripe Live Secret Key", privilege_level: "CRITICAL_ADMIN", identifier: `stripe-${idx+1}@env.local` });
+        else if (/ghp_[A-Za-z0-9]{8,}/i.test(line)) pendingFindings.push({ line: idx + 1, value: line, secret_type: "GitHub PAT (repo:admin)", privilege_level: "SERVICE_WRITE", identifier: `gh-bot-${idx+1}@env.local` });
+        else if (/postgres|mysql|password|jwt|secret|token/i.test(line)) pendingFindings.push({ line: idx + 1, value: line, secret_type: "Database Root Password", privilege_level: "CRITICAL_ADMIN", identifier: `db-env-${idx+1}@env.local` });
+      });
+
+      box.classList.remove("hidden");
+      if (pendingFindings.length === 0) {
+        box.innerHTML = `<div class="rounded-xl p-3 bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">No high-risk credential patterns detected in ${lines.length} line(s).</div>`;
+        pushBtn.classList.add("hidden");
+        return;
+      }
+
+      box.innerHTML = pendingFindings.map(f => `
+        <div class="rounded-lg p-2.5 bg-red-500/10 border border-red-500/30 text-xs flex justify-between items-center">
+          <div>
+            <strong class="text-red-300">Line ${f.line}: ${f.secret_type}</strong>
+            <p class="text-[10px] text-zinc-400 mono truncate max-w-[260px]">${f.value}</p>
+          </div>
+          <span class="text-[10px] px-2 py-0.5 rounded bg-red-500/20 text-red-200 mono">${f.privilege_level}</span>
+        </div>
+      `).join("");
+      pushBtn.classList.remove("hidden");
+    }
+
+    async function pushFindingsToQueue() {
+      if (!pendingFindings.length) return;
+      const res = await fetch(`${API}/api/bulk-ingest`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain: "uploaded-env.local", findings: pendingFindings })
+      });
+      const d = await res.json();
+      closeScannerModal();
+      showToast(`Pushed ${d.ingested_count} scanned secret(s) into the live triage queue.`);
+      pendingFindings = [];
+      loadData(true);
+    }
+
+    loadData(true);
+    setInterval(() => loadData(false), 10000);
+  </script>
+</body>
+</html>

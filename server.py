@@ -1,5 +1,6 @@
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
+import os
 import sqlite3
 import hashlib
 import random
@@ -9,7 +10,7 @@ from datetime import datetime
 
 app = Flask(__name__, static_folder='.')
 CORS(app)
-DB_NAME = "sentinelvault.db"
+DB_NAME = "/tmp/keywarden.db" if os.environ.get("VERCEL") else "keywarden.db"
 
 def get_db():
     conn = sqlite3.connect(DB_NAME)
